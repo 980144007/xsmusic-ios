@@ -1,0 +1,64 @@
+name: XSMusic iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: 构建模拟器版，或导出已签名的 Ad Hoc IPA
+        required: true
+        type: choice
+        default: simulator
+        options:
+          - simulator
+          - adhoc
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check library and LRC
+        run: |
+          xcodebuild -version
+          swiftc XSMusic/Library.swift Tests/main.swift -o "$RUNNER_TEMP/xsmusic-model-tests"
+          "$RUNNER_TEMP/xsmusic-model-tests"
+      - name: Build simulator app
+        if: inputs.build == 'simulator'
+        run: |
+          xcodebuild -project XSMusic.xcodeproj -scheme XSMusic -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/xsmusic-derived" \
+            CODE_SIGNING_ALLOWED=NO build
+          mkdir -p build
+          ditto -c -k --keepParent "$RUNNER_TEMP/xsmusic-derived/Build/Products/Debug-iphonesimulator/XSMusic.app" \
+            build/XSMusic-iOS-Simulator.zip
+      - name: Build and sign device IPA
+        if: inputs.build == 'adhoc'
+        env:
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+        run: bash scripts/export-adhoc.sh
+      - name: Upload simulator app
+        if: inputs.build == 'simulator'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: XSMusic-iOS-Simulator
+          path: build/XSMusic-iOS-Simulator.zip
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload signed IPA
+        if: inputs.build == 'adhoc'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: XSMusic-iOS-AdHoc
+          path: build/export/*.ipa
+          retention-days: 7
+          if-no-files-found: error
